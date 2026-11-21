@@ -13,7 +13,10 @@ host_rg=$(realpath -e -- "$(command -v rg)")
 [[ -f $host_rg && -x $host_rg && ! -L $host_rg ]]
 bash "$component/scripts/host-temp-policy.sh" arm64 /tmp /tmp/host-temp-policy.json > /tmp/android-temp-before.json
 [[ $(stat -c '%u %a' "$output") == "$UID 700" ]]
-mkdir -p "$component/build/ccache/android" "$output/ccache" /tmp/uke-build-launchers /tmp/uke-build-home
+# Bubblewrap cannot create its bind destination after mounting the tree read-only.
+[[ ! -L $tree/out-public ]]
+mkdir -p "$tree/out-public" "$component/build/ccache/android" "$output/ccache" \
+    /tmp/uke-build-launchers /tmp/uke-build-home
 bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --bind /tmp /tmp \
     --ro-bind "$tree" /mnt --bind "$output" /mnt/out-public --chdir /mnt \
     --bind "$component/build/ccache/android" /mnt/out-public/ccache \

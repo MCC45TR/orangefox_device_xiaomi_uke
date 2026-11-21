@@ -23,6 +23,7 @@ backing=()
 mounted=false
 cleanup() {
     local status=$? log
+    cd "$RUNNER_TEMP"
     if (( status != 0 )); then
         shopt -s nullglob
         for log in "$work/workspace"/build/android-builds/job-*/build.log; do
@@ -30,7 +31,7 @@ cleanup() {
         done
         df -hT "$RUNNER_TEMP" /mnt "$work/workspace" || true
     fi
-    if $mounted; then sudo umount "$work/workspace" || true; fi
+    if $mounted; then sudo umount "$work/workspace" || return; fi
     for loop in "${loops[@]}"; do sudo losetup -d "$loop" || true; done
     for file in "${backing[@]}"; do sudo rm -f -- "$file"; done
 }
