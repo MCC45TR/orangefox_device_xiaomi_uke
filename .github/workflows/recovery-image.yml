@@ -1,0 +1,51 @@
+name: Build Uke recovery image
+
+on:
+  push:
+    branches: [build/uke-recovery-image]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uke-recovery-image
+  cancel-in-progress: false
+
+jobs:
+  recovery:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Install recovery build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison btrfs-progs bubblewrap build-essential ccache cpio dbus-user-session \
+            flex g++-multilib gcc-multilib gperf jq lib32z1-dev libelf-dev libncurses-dev \
+            libssl-dev libxml2-utils lz4 python-is-python3 ripgrep rsync time xz-utils zip zstd
+          sudo apt-get clean
+
+      - name: Build and audit recovery
+        run: bash scripts/actions-recovery-image.sh
+
+      - name: Upload raw recovery image
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          path: ${{ runner.temp }}/uke-recovery-artifact/recovery.img
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload image verification report
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: recovery-verification
+          path: |
+            ${{ runner.temp }}/uke-recovery-artifact/IMAGE-AUDIT.json
+            ${{ runner.temp }}/uke-recovery-artifact/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
