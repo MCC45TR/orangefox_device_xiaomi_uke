@@ -52,3 +52,4 @@
 0083-fix-apex-loop-size-and-device-ownership.patch
 0084-register-multiboot-and-preference-resource-defaults.patch
 0085-read-only-android-file-access.patch
+0087-link-keymint-client-in-recovery.patch
