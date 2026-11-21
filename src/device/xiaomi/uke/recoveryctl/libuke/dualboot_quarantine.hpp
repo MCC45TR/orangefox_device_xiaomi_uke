@@ -52,8 +52,10 @@ inline bool same_file(const struct stat& first,const struct stat& second) noexce
 // parents, symlinks, inaccessible components and malformed fixture paths deny.
 inline int directory(bool& missing) noexcept {
     missing=false; const auto* selected=path();
-    if(!selected || selected[0]!='/' || ::strnlen(selected,path_limit)>=path_limit)return -1;
-    const auto length=::strlen(selected); if(length<2 || selected[length-1]=='/')return -1;
+    if(!selected || selected[0]!='/')return -1;
+    std::size_t length=0;
+    while(length<path_limit && selected[length]!='\0')++length;
+    if(length<2 || length==path_limit || selected[length-1]=='/')return -1;
     int current=::open("/",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(current<0)return -1;
     const char* first=selected+1;

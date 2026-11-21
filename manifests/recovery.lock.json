@@ -12,7 +12,7 @@
       "url": "https://gitlab.com/OrangeFox/bootable/Recovery.git",
       "checkout": "refs/heads/fox_16.0",
       "refs": {
-        "refs/heads/fox_16.0": "3d733672081bca3af42475a286145f4a8cdce4e7",
+        "refs/heads/fox_16.0": "e684b4be08c0e695e061562bbd9a856dee2904d7",
         "refs/heads/fox_14.1": "7280e7204e2acdd8133c5485a15cfa05a4feb34d",
         "refs/heads/fox_12.1": "cbcc4f713dbef98d76d6d2cfd019b1ebfd9418e9"
       },

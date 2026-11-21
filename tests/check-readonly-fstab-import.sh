@@ -12,7 +12,7 @@ rg -q 'ClangDefaultVersion[[:space:]]*= "clang-r547379"' "$android_tree/build/so
 mkdir -p "$component/build"
 scratch=$(mktemp -d "$component/build/readonly-fstab-import-XXXXXXXX")
 git clone --shared --no-checkout "$source_path" "$scratch/source" >/dev/null 2>&1
-git -C "$scratch/source" checkout --detach 3d733672081bca3af42475a286145f4a8cdce4e7 >/dev/null 2>&1
+git -C "$scratch/source" checkout --detach e684b4be08c0e695e061562bbd9a856dee2904d7 >/dev/null 2>&1
 bash "$component/scripts/prepare-recovery-patches.sh" "$scratch/source"
 bash "$component/scripts/prepare-recovery-patches.sh" "$scratch/source" check
 if [[ $mode == check ]]; then

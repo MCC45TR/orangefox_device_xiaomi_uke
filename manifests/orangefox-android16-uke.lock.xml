@@ -16,7 +16,7 @@
   <project name="android_external_ntfs-3g" path="external/ntfs-3g" remote="LineageOS" revision="e2415df401538976fb89aa20370903e0c46e51ff" upstream="lineage-22.2" dest-branch="lineage-22.2"/>
   <project name="android_prebuilts_tools-lineage" path="prebuilts/tools-lineage" remote="LineageOS" revision="6122a667053a09ca0663fcf2486276bf13814080" upstream="lineage-22.2" dest-branch="lineage-22.2"/>
   <project name="bionic" remote="OrangeFox" revision="33fcbd9974be3b3b2899a484f8c0cb8dfa2d5e82" upstream="fox_16.0" dest-branch="fox_16.0"/>
-  <project name="bootable/Recovery" path="bootable/recovery" remote="OrangeFox" revision="3d733672081bca3af42475a286145f4a8cdce4e7" upstream="fox_16.0" dest-branch="fox_16.0"/>
+  <project name="bootable/Recovery" path="bootable/recovery" remote="OrangeFox" revision="e684b4be08c0e695e061562bbd9a856dee2904d7" upstream="fox_16.0" dest-branch="fox_16.0"/>
   <project name="build/make" remote="OrangeFox" revision="a11b2e4720c651cd5e5fc92e92479f30196349a2" upstream="fox_16.0" dest-branch="fox_16.0">
     <linkfile src="CleanSpec.mk" dest="build/CleanSpec.mk"/>
     <linkfile src="buildspec.mk.default" dest="build/buildspec.mk.default"/>

@@ -44,8 +44,9 @@
  			PartitionManager.Check_UsbOtg_Status();
 --- a/data.cpp
 +++ b/data.cpp
-@@ -30,6 +30,9 @@
+@@ -30,7 +30,10 @@
  #include <private/android_filesystem_config.h>
+ #include <android-base/strings.h>
  #include "variables.h"
  #include "data.hpp"
 +#ifdef TW_UKE_BOUNDED_TELEMETRY

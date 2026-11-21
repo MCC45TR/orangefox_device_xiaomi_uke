@@ -1,7 +1,8 @@
 --- a/data.cpp
 +++ b/data.cpp
-@@ -30,6 +30,7 @@
+@@ -30,7 +30,8 @@
  #include <private/android_filesystem_config.h>
+ #include <android-base/strings.h>
  #include "variables.h"
  #include "data.hpp"
 +#include "ure-device-identity.hpp"

@@ -27,7 +27,7 @@ stage() {
     git -C "$work/$kind" apply --check "$component/patches/$candidate"
     git -C "$work/$kind" apply "$component/patches/$candidate"
 }
-stage recovery "$tree/bootable/recovery" 3d733672081bca3af42475a286145f4a8cdce4e7 \
+stage recovery "$tree/bootable/recovery" e684b4be08c0e695e061562bbd9a856dee2904d7 \
     0072-recovery-crypto-service-hardening.patch partition.cpp
 stage vold "$tree/system/vold" 953de9608eb78380b3c4e39e801c2bc0af7dbddc \
     0073-vold-crypto-service-hardening.patch Decrypt.cpp Keystore.cpp
