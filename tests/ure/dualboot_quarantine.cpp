@@ -41,7 +41,8 @@ struct Fixture {
         check(::rmdir(quarantine.data())==0 || errno==ENOENT,"Cannot clear quarantine fixture");
     }
     ~Fixture() {
-        clear(); std::array<char,256> lock{};
+        clear();
+        std::array<char,std::tuple_size_v<decltype(registry)>+sizeof("/activity.lock")-1> lock{};
         std::snprintf(lock.data(),lock.size(),"%s/activity.lock",registry.data()); ::unlink(lock.data()); ::rmdir(registry.data()); ::rmdir(base.data());
     }
 };
