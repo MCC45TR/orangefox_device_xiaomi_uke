@@ -5,4 +5,4 @@ set -euo pipefail
 [[ -n ${CCACHE_DIR:-} && -d $CCACHE_DIR && $# -gt 0 ]]
 export CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS= CCACHE_MAXSIZE=10G
 unset CCACHE_BASEDIR CCACHE_IGNOREOPTIONS CCACHE_NODIRECT
-exec /usr/bin/ccache "$@"
+exec "${CCACHE_EXEC:-ccache}" "$@"

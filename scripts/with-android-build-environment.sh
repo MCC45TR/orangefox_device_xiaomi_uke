@@ -10,7 +10,8 @@ shift 2
 tree=$(realpath -e -- "$tree")
 output=$(realpath -e -- "$output")
 host_rg=$(realpath -e -- "$(command -v rg)")
-[[ -f $host_rg && -x $host_rg && ! -L $host_rg ]]
+host_ccache=$(realpath -e -- "$(command -v ccache)")
+[[ -f $host_rg && -x $host_rg && ! -L $host_rg && -f $host_ccache && -x $host_ccache && ! -L $host_ccache ]]
 bash "$component/scripts/host-temp-policy.sh" arm64 /tmp /tmp/host-temp-policy.json > /tmp/android-temp-before.json
 [[ $(stat -c '%u %a' "$output") == "$UID 700" ]]
 # Bubblewrap cannot create its bind destination after mounting the tree read-only.
@@ -24,6 +25,7 @@ bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --bind /tmp /tmp \
     --ro-bind "$component/scripts/host-temp-policy.sh" /tmp/uke-build-launchers/host-temp-policy.sh \
     --ro-bind "$component/scripts/run-android-build-job.sh" /tmp/uke-build-launchers/run-android-build-job.sh \
     --ro-bind "$host_rg" /tmp/uke-build-launchers/rg \
+    --ro-bind "$host_ccache" /tmp/uke-build-launchers/ccache \
     --clearenv --setenv PATH /tmp/uke-build-launchers:/usr/bin:/bin --setenv LC_ALL C --setenv LANG C --setenv TZ UTC \
     --setenv HOME /tmp/uke-build-home --setenv USER uke-builder --setenv LOGNAME uke-builder \
     --setenv SOURCE_DATE_EPOCH 1790726400 --setenv BUILD_DATETIME 1790726400 --setenv BUILD_NUMBER uke-r12 \
@@ -35,7 +37,7 @@ bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --bind /tmp /tmp \
     --setenv FOX_BUILD_BASH 1 --setenv OUT_DIR /mnt/out-public \
     --setenv FOX_LOCAL_CALLBACK_SCRIPT /mnt/device/xiaomi/uke/prepare-public-ramdisk.sh \
     --setenv XDG_CACHE_HOME /mnt/out-public/cache \
-    --setenv USE_CCACHE 1 --setenv CCACHE_EXEC /usr/bin/ccache \
+    --setenv USE_CCACHE 1 --setenv CCACHE_EXEC /tmp/uke-build-launchers/ccache \
     --setenv CCACHE_DIR /mnt/out-public/ccache --setenv CCACHE_MAXSIZE 10G \
     --setenv CC_WRAPPER /tmp/uke-build-launchers/host-ccache.sh --setenv CXX_WRAPPER /tmp/uke-build-launchers/host-ccache.sh \
     bash /tmp/uke-build-launchers/run-android-build-job.sh "$@"
