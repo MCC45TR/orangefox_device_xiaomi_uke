@@ -37,10 +37,29 @@ nm="$tree/prebuilts/clang/host/linux-x86/clang-r547379/bin/llvm-nm"
 rg -q ' U android::vold::ExistingKeyMint::decryptMetadata\(' "$work/reader-symbols.txt"
 rg -q ' T android::vold::ExistingKeyMint::decryptMetadata\(' "$work/client-symbols.txt"
 ! rg -q '/libvold/android_arm64_armv8-a_static/obj/system/vold/ExistingKeyMint\.o:' "${ninja_files[@]}"
-awk '/^m.libkeystoreinfo_android_recovery_arm64_armv8-a_shared.cFlags1 = /' "${ninja_files[@]}" > "$work/locksettings-flags"
+# Soong can reuse the static recovery object when linking the shared variant.
+rg --no-filename '^m\.libkeystoreinfo_android_recovery_arm64_armv8-a_(static|shared)\.cFlags1 = ' \
+    "${ninja_files[@]}" > "$work/locksettings-flags"
 [[ $(wc -l < "$work/locksettings-flags") == 1 ]]
 rg -q -- '(^| )-D__ANDROID_RECOVERY__( |$)' "$work/locksettings-flags"
-locksettings="$output/soong/.intermediates/system/vold/libkeystoreinfo/android_recovery_arm64_armv8-a_shared/obj/system/vold/KeystoreInfo.o"
+flags=$(cut -d ' ' -f1 "$work/locksettings-flags")
+variant=${flags#m.libkeystoreinfo_}
+variant=${variant%.cFlags1}
+module=soong/.intermediates/system/vold/libkeystoreinfo
+object_path="$module/$variant/obj/system/vold/KeystoreInfo.o"
+shared_path="$module/android_recovery_arm64_armv8-a_shared"
+awk -v target="$object_path:" '
+    index($0,target) {copy=1}
+    copy {print}
+    copy && /^$/ {copy=0}' "${ninja_files[@]}" > "$work/locksettings-compile"
+rg -qF 'cFlags = ${'"$flags"'}' "$work/locksettings-compile"
+awk -v target="$shared_path/unstripped/libkeystoreinfo.so:" '
+    index($0,target) {copy=1}
+    copy {print}
+    copy && /^$/ {copy=0}' "${ninja_files[@]}" > "$work/locksettings-link"
+rg -qF "/$object_path" "$work/locksettings-link"
+cmp -- "$output/$shared_path/libkeystoreinfo.so" "$output/target/product/uke/recovery/root/system/lib64/libkeystoreinfo.so"
+locksettings="$output/$object_path"
 "$nm" -u "$locksettings" > "$work/locksettings-symbols"
 rg -q ' U sqlite3_open_v2$' "$work/locksettings-symbols"
 ! rg -q ' U sqlite3_open$' "$work/locksettings-symbols"
