@@ -9,7 +9,17 @@ for tool_name in rg jq git sha256sum tar gzip sed awk cmp cp mkdir; do
 done
 
 component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-profile=${1:?Usage: prepare-build-tree.sh PROFILE_ID}
+profile=${1:?Usage: prepare-build-tree.sh PROFILE_ID [--stock-kernel PATH]}
+shift
+kernel_input=
+case $# in
+  0) ;;
+  2)
+    [[ $1 == --stock-kernel && $profile == global-os3.0.303.0 && -n $2 ]] || exit 2
+    kernel_input=$2
+    ;;
+  *) exit 2 ;;
+esac
 tree="$component/src/upstream/orangefox-android16"
 device_source="$component/src/device/xiaomi/uke"
 device_target="$tree/device/xiaomi/uke"
@@ -92,14 +102,25 @@ archive_name=$(jq -r .url <<<"$entry")
 archive_name=${archive_name##*/}
 archive="$component/referances/firmware/$region/raw/$archive_name"
 expected_sha=$(jq -r .sha256 <<<"$entry")
-[[ -f $archive && $(sha256sum "$archive" | cut -d' ' -f1) == "$expected_sha" ]] || {
-  echo 'Firmware archive checksum does not match the lock' >&2
-  exit 1
-}
-
-derived="$component/referances/firmware/$region/derived"
-boot=$(find "$derived" -type f -path '*/images/boot.img' -print -quit)
-[[ -n $boot ]] || { echo 'Run extract-boot-reference.sh first' >&2; exit 1; }
+verified_archive_sha=
+if [[ -n $kernel_input ]]; then
+  kernel_pin="$component/manifests/stock-kernel-source.json"
+  expected_kernel_sha=$(jq -er --arg profile "$profile" 'select(.firmware_profile==$profile) | .kernel_sha256' "$kernel_pin")
+  expected_kernel_bytes=$(jq -er .kernel_bytes "$kernel_pin")
+  [[ -f $kernel_input && $(stat -Lc %s -- "$kernel_input") == "$expected_kernel_bytes" ]] || {
+    echo 'Stock kernel input does not match the locked size' >&2
+    exit 1
+  }
+else
+  [[ -f $archive && $(sha256sum "$archive" | cut -d' ' -f1) == "$expected_sha" ]] || {
+    echo 'Firmware archive checksum does not match the lock' >&2
+    exit 1
+  }
+  derived="$component/referances/firmware/$region/derived"
+  boot=$(find "$derived" -type f -path '*/images/boot.img' -print -quit)
+  [[ -n $boot ]] || { echo 'Run extract-boot-reference.sh first' >&2; exit 1; }
+  verified_archive_sha=$expected_sha
+fi
 
 if [[ -e $device_target && ! -f $device_target/.uke-linux-owned ]]; then
   echo 'Refusing to replace an unmanaged Android device tree' >&2
@@ -165,15 +186,27 @@ else
   exit 1
 fi
 
-stage="$component/build/stock-$region/boot"
-mkdir -p "$stage" "$device_target/prebuilt" "$component/reports/private"
-unpack_bootimg --boot_img "$boot" --out "$stage" >/dev/null
-[[ -s $stage/kernel ]] || { echo 'Stock boot image did not yield a kernel' >&2; exit 1; }
-cp -- "$stage/kernel" "$device_target/prebuilt/kernel"
-
-kernel_sha=$(sha256sum "$stage/kernel" | cut -d' ' -f1)
-jq -n --arg profile "$profile" --arg source "$expected_sha" --arg kernel "$kernel_sha" \
-  '{profile:$profile,source_archive_sha256:$source,stock_kernel_sha256:$kernel,device_tree:"src/device/xiaomi/uke",target:"device/xiaomi/uke"}' \
+mkdir -p "$device_target/prebuilt" "$component/reports/private"
+if [[ -z $kernel_input ]]; then
+  stage="$component/build/stock-$region/boot"
+  mkdir -p "$stage"
+  unpack_bootimg --boot_img "$boot" --out "$stage" >/dev/null
+  [[ -s $stage/kernel ]] || { echo 'Stock boot image did not yield a kernel' >&2; exit 1; }
+  kernel_input="$stage/kernel"
+fi
+staged_kernel=$(mktemp "$device_target/prebuilt/.verified-kernel-XXXXXX")
+trap 'rm -f -- "$staged_kernel"' EXIT
+cp --reflink=auto -- "$kernel_input" "$staged_kernel"
+kernel_sha=$(sha256sum "$staged_kernel" | cut -d' ' -f1)
+if [[ -z $verified_archive_sha && $kernel_sha != "$expected_kernel_sha" ]]; then
+  echo 'Stock kernel input does not match the locked checksum' >&2
+  exit 1
+fi
+chmod 0644 "$staged_kernel"
+mv -fT -- "$staged_kernel" "$device_target/prebuilt/kernel"
+trap - EXIT
+jq -n --arg profile "$profile" --arg archive "$verified_archive_sha" --arg reference "$expected_sha" --arg kernel "$kernel_sha" \
+  '{profile:$profile,source_archive_sha256:($archive | if .=="" then null else . end),reference_archive_sha256:$reference,stock_kernel_sha256:$kernel,device_tree:"src/device/xiaomi/uke",target:"device/xiaomi/uke"}' \
   > "$component/reports/private/$profile-build-inputs.json"
 
 printf '%s prepared from verified profile %s; stock kernel sha256 %s\n' "$device_target" "$profile" "$kernel_sha"
