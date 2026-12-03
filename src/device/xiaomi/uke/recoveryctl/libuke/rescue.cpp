@@ -146,7 +146,14 @@ void drop_mount_capabilities() {
     require(::prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0,"capability-error","Cannot restrict privilege acquisition");
 }
 void report_error(int fd,const std::string& code) {
-    const auto message=code+"\n"; static_cast<void>(::write(fd,message.data(),message.size()));
+    const auto message=code+"\n";
+    std::string_view remaining(message);
+    while(!remaining.empty()) {
+        const auto count=::write(fd,remaining.data(),remaining.size());
+        if(count<0 && errno==EINTR)continue;
+        if(count<=0)return;
+        remaining.remove_prefix(static_cast<std::size_t>(count));
+    }
 }
 Value private_record(const Root& store,const char* name,std::size_t limit) {
     auto file=store.open(name,O_RDONLY|O_NONBLOCK); struct stat st{};
