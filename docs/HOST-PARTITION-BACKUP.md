@@ -1,5 +1,13 @@
 # Private partition backups on the host
 
+The Fedora `uke-recoveryctl` RPM supplies the native CLI for an independent
+Fedora recovery root. Its build uses the pinned JsonCpp sources and exercises
+exact backup, resume and transport checks against regular files. The Fedora
+process uses `URE_OPERATION_COORDINATOR` for durable operation ownership.
+Set this to a private directory on verified external Linux storage before a
+recovery operation. Select the backup destination on independent storage and
+budget its capacity before capturing a live partition.
+
 `scripts/backup-important-partitions.sh` connects the existing native storage
 backup and host receiver. It discovers physical labels from the current Uke
 storage graph; each A/B slot is separate and physical Super is selected once.
