@@ -22,15 +22,19 @@ void le(std::string& bytes,std::size_t offset,std::uint64_t value,unsigned count
 std::uint32_t crc(std::string_view bytes) {
     std::uint32_t result=0xffffffff; for(const char b:bytes) { result^=static_cast<unsigned char>(b); for(unsigned i=0;i<8;++i)result=(result>>1)^((result&1)!=0 ? 0xedb88320 : 0); } return result^0xffffffff;
 }
-std::string image(unsigned sector) {
+std::string image(unsigned sector,bool oem_slot=false) {
     const unsigned sectors=256,table_sectors=16384/sector,backup_table=sectors-1-table_sectors;
     std::string disk(sector*sectors,'\0'),entries(16384,'\0');
-    disk[510]=0x55; disk[511]=static_cast<char>(0xaa); disk[450]=static_cast<char>(0xee); le(disk,454,1,4); le(disk,458,sectors-1,4);
+    disk[510]=0x55; disk[511]=static_cast<char>(0xaa); disk[450]=static_cast<char>(0xee); le(disk,454,1,4); le(disk,458,oem_slot ? UINT32_MAX : sectors-1,4);
     for(unsigned i=0;i<32;++i)entries[i]=static_cast<char>(i+1);
     le(entries,32,2+table_sectors,8); le(entries,40,backup_table-1,8);
     entries[56]='u'; entries[58]='k'; entries[60]='e';
     // A UTF-16 surrogate pair must become one valid UTF-8 scalar in inspection.
     le(entries,62,0xd83d,2); le(entries,64,0xde80,2);
+    if(oem_slot) {
+        entries[54]=4;
+        entries[56]='x'; entries[58]='b'; entries[60]='l'; entries[62]='_'; entries[63]=0; entries[64]='a'; entries[65]=0;
+    }
     disk.replace(sector*2,entries.size(),entries); disk.replace(sector*backup_table,entries.size(),entries);
     for(unsigned lba:{1U,sectors-1}) {
         std::string header(sector,'\0'); header.replace(0,8,"EFI PART"); le(header,8,0x10000,4); le(header,12,92,4);
@@ -161,6 +165,38 @@ int main(int argc,char* argv[]) {
             write(base/"geometry.img",pristine); geometry=ure::storage_image(base/"geometry.img",sector);
             reject([&]{ure::gpt_plan(geometry,"gpt.restore","fixture",base/"geometry-backup");},"layout-change-required");
         }
+        constexpr unsigned sector=4096, backup_table=(256-1-16384/sector)*sector;
+        const auto oem_file=work/"oem-slot.img";
+        const auto oem_pristine=image(sector,true);
+        auto oem_drift=oem_pristine;
+        oem_drift[backup_table+54]^=4;
+        write(oem_file,oem_drift);
+        auto oem_target=ure::storage_image(oem_file,sector);
+        const auto damaged=ure::gpt_inspect(oem_target.descriptor.get(),sector);
+        check(damaged["healthy"]==false && damaged["primary"]["valid"]==true && damaged["backup"]["header_crc_valid"]==true,
+              "Saturated MBR with slot drift was accepted as healthy");
+        const auto oem_plan=ure::gpt_plan(oem_target,"gpt.repair","fixture");
+        check(oem_plan["after"].size()==2 && oem_plan["after"][0]["name"]=="backup_table" &&
+              oem_plan["after"][1]["name"]=="backup_header" && oem_plan["live_write_backend_ready"]==false,
+              "Saturated MBR repair exceeded the backup metadata ranges");
+        const auto oem_pin=oem_plan["plan_sha256"].asString();
+        const auto oem_journal=work/"oem-slot-journal";
+        auto oem_writer=ure::storage_image(oem_file,sector,true);
+        ure::gpt_execute(oem_writer,oem_plan,oem_journal,oem_pin);
+        check(ure::sha256(oem_writer.descriptor.get())==ure::sha256(oem_pristine),"Slot repair changed the primary or MBR");
+        oem_writer=ure::storage_image(oem_file,sector,true);
+        ure::gpt_rollback(oem_writer,oem_journal,oem_pin);
+        check(ure::sha256(oem_writer.descriptor.get())==ure::sha256(oem_drift),"Slot repair rollback differed");
+        change(oem_file,backup_table+32,"X");
+        oem_target=ure::storage_image(oem_file,sector);
+        reject([&]{ure::gpt_plan(oem_target,"gpt.repair","fixture");},"ambiguous-gpt");
+        auto unslotted=image(sector);
+        le(unslotted,458,UINT32_MAX,4);
+        unslotted[backup_table+54]^=4;
+        write(oem_file,unslotted);
+        oem_target=ure::storage_image(oem_file,sector);
+        reject([&]{ure::gpt_plan(oem_target,"gpt.repair","fixture");},"ambiguous-gpt");
+
         const auto system_tree=work/"system";
         write(system_tree/"sys/devices/test/block/sda/uevent","MAJOR=8\nMINOR=0\n"); write(system_tree/"sys/devices/test/block/sda/size","256\n");
         write(system_tree/"sys/devices/test/block/sda/queue/logical_block_size","4096\n"); write(system_tree/"dev/block/sda",image(4096));
