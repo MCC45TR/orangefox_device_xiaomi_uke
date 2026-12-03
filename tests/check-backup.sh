@@ -43,5 +43,40 @@ chmod 755 "$work/mock-bin/ssh"
 PATH="$work/mock-bin:$PATH" bash "$component/scripts/receive-backup.sh" --manifest "$work/plan" --output "$work/mock-remote-receiver" \
     --source-root "$source_root" --source-plan "$work/plan" --source-cli "$binary" --host-cli "$host_cli" --ssh mock-host > "$work/mock-result"
 jq -e '.data.verified==true' "$work/mock-result" >/dev/null
+# Keep the exporter exit status even when every expected byte arrived.
+cat > "$work/mock-bin/failing-export" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+"$backup_fixture_cli" "$@"
+exit 77
+SH
+chmod 755 "$work/mock-bin/failing-export"
+receive_local=(bash "$component/scripts/receive-backup.sh" --manifest "$work/plan"
+    --source-root "$source_root" --source-plan "$work/plan" --host-cli "$host_cli" --local)
+if backup_fixture_cli="$binary" "${receive_local[@]}" --source-cli "$work/mock-bin/failing-export" \
+    --output "$work/export-refused" > "$work/refused-result"; then exit 1; fi
+"$host_cli" backup verify "$work/export-refused" | jq -e '
+    .data.state=="PARTIAL" and .data.next_chunk==0 and .data.incomplete_temporary_files==1' >/dev/null
+
+# A destination write failure still lets the native exporter release its lease.
+cat > "$work/mock-bin/dd" <<'SH'
+#!/usr/bin/env bash
+printf 'Destination fixture: No space left on device\n' >&2
+exit 1
+SH
+cat > "$work/mock-bin/completing-export" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+"$backup_fixture_cli" "$@"
+touch -- "$backup_fixture_export_done"
+SH
+chmod 755 "$work/mock-bin/dd" "$work/mock-bin/completing-export"
+if PATH="$work/mock-bin:$PATH" backup_fixture_cli="$binary" backup_fixture_export_done="$work/export-done" \
+    "${receive_local[@]}" --source-cli "$work/mock-bin/completing-export" \
+    --output "$work/destination-refused" > "$work/refused-result" 2>"$work/destination-error"; then exit 1; fi
+test -f "$work/export-done"
+grep -F 'No space left on device' "$work/destination-error" >/dev/null
+"$host_cli" backup verify "$work/destination-refused" | jq -e '
+    .data.state=="PARTIAL" and .data.next_chunk==0 and .data.incomplete_temporary_files==1' >/dev/null
 [[ ! -e NEVER ]]
-printf 'Backup CLI: large file, binary framing, chunk hashes, resume and local/mocked SSH receiver passed; no remote device used.\n'
+printf 'Backup CLI: exact chunks, resume, local/mocked SSH, exporter refusal and destination failure passed; no remote device used.\n'

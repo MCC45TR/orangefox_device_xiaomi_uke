@@ -77,7 +77,14 @@ start=$(jq -er '.data.next_chunk' "$preflight")
 for ((index=start;index<count;index++)); do
     printf -v name 'chunk-%05d.bin' "$index"
     temporary=$(mktemp "$destination/.incomplete-host-XXXXXXXX")
-    if ! receive_chunk "$index" > "$temporary"; then
+    if ! receive_chunk "$index" | (
+        if ! dd iflag=fullblock bs=64K conv=sparse status=none of="$temporary"; then
+            # Let the native exporter finish and release its source lease even
+            # if the host cannot store the rest of this chunk.
+            cat >/dev/null
+            exit 1
+        fi
+    ); then
         echo "Transfer interrupted at chunk $index; incomplete file retained for inspection." >&2
         exit 1
     fi
