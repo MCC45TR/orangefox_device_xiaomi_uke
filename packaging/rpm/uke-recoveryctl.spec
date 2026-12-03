@@ -32,10 +32,29 @@ ninja -C build %{?_smp_mflags} uke-recoveryctl
 install -Dm0755 build/uke-recoveryctl %{buildroot}%{_bindir}/uke-recoveryctl
 
 %check
-test "$(%{buildroot}%{_bindir}/uke-recoveryctl --version)" = "uke-recoveryctl %{version}"
+binary=%{buildroot}%{_bindir}/uke-recoveryctl
+test "$("$binary" --version)" = "uke-recoveryctl %{version}"
 mkdir -m 0700 -- "$PWD/check"
-TMPDIR="$PWD/check" URE_OPERATION_COORDINATOR="$PWD/check/coordinator" \
-    UKE_RECOVERYCTL_BINARY="%{buildroot}%{_bindir}/uke-recoveryctl" bash tests/check-backup.sh
+export TMPDIR="$PWD/check"
+export URE_OPERATION_COORDINATOR="$PWD/check/coordinator"
+case "$(stat -f -c '%%T' "$TMPDIR")" in
+    ext2/ext3|ext4|btrfs|f2fs|xfs)
+        UKE_RECOVERYCTL_BINARY="$binary" bash tests/check-backup.sh
+        ;;
+    *)
+        # A build chroot can use a volatile overlay. Exercise the actual
+        # rejection without weakening the durable on-device coordinator.
+        printf 'source fixture\n' > "$TMPDIR/source"
+        "$binary" backup plan source --root "$TMPDIR" --profile fixture \
+            --output "$TMPDIR/plan" > "$TMPDIR/planned.json"
+        if "$binary" backup capture "$TMPDIR/plan" --root "$TMPDIR" \
+            --journal "$TMPDIR/store" > "$TMPDIR/refused.json"; then
+            exit 1
+        fi
+        jq -e '.result == "error" and .error.code == "ownership-unavailable"' "$TMPDIR/refused.json" >/dev/null
+        test ! -e "$TMPDIR/store"
+        ;;
+esac
 
 %files
 %license %{control_dir}/LICENSE-APACHE vendor/jsoncpp/LICENSE
