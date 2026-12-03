@@ -3,7 +3,7 @@
 set -euo pipefail
 component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 binary=${UKE_RECOVERYCTL_BINARY:-"$component/build/ure-host/uke-recoveryctl"}
-host_cli="$component/build/ure-host/uke-recoveryctl"
+host_cli=$binary
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 source_root="$work/root quote ' dollar "'$(touch NEVER)'
@@ -78,5 +78,24 @@ test -f "$work/export-done"
 grep -F 'No space left on device' "$work/destination-error" >/dev/null
 "$host_cli" backup verify "$work/destination-refused" | jq -e '
     .data.state=="PARTIAL" and .data.next_chunk==0 and .data.incomplete_temporary_files==1' >/dev/null
+
+# The first chunk fits exactly above the reserve. The next is refused
+# before a capture starts, leaving a complete first chunk for resume.
+mkdir "$work/reserve-bin"
+cat > "$work/reserve-bin/df" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+destination=${*: -1}
+printf 'Avail\n'
+if [[ -e $destination/chunk-00000.bin ]]; then printf '1049575\n'; else printf '1049576\n'; fi
+SH
+chmod 755 "$work/reserve-bin/df"
+if PATH="$work/reserve-bin:$PATH" "${receive_local[@]}" --source-cli "$binary" \
+    --reserve-free-bytes 1000 --output "$work/reserved" > "$work/reserve-result" 2> "$work/reserve-error"; then exit 1; fi
+grep -F 'Backup paused before chunk 1.' "$work/reserve-error" >/dev/null
+"$host_cli" backup verify "$work/reserved" | jq -e '
+    .data.state=="PARTIAL" and .data.next_chunk==1 and .data.incomplete_temporary_files==0' >/dev/null
+"${receive_local[@]}" --source-cli "$binary" --reserve-free-bytes 1000 --output "$work/reserved" > "$work/reserve-resume"
+jq -e '.data.state=="COMPLETE" and .data.verified==true' "$work/reserve-resume" >/dev/null
 [[ ! -e NEVER ]]
-printf 'Backup CLI: exact chunks, resume, local/mocked SSH, exporter refusal and destination failure passed; no remote device used.\n'
+printf 'Backup CLI: exact chunks, resume, local/mocked SSH, exporter refusal, destination failure and free-space reserve passed.\n'

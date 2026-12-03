@@ -41,6 +41,11 @@ and manifests still describe the full expanded bytes. Space savings depend on
 the source bytes and destination filesystem, so budget for the full raw size
 unless the actual savings are known.
 
+For capture and resume, pass `--reserve-free-bytes BYTES` to preserve the
+chosen host working space. Before each chunk transfer the receiver checks
+that the destination can hold the full next chunk above that reserve. A
+space pause leaves previously verified chunks available for resume.
+
 ```sh
 bash scripts/backup-important-partitions.sh --resume PRIVATE_DIR --adb-serial SERIAL
 bash scripts/backup-important-partitions.sh --verify PRIVATE_DIR
