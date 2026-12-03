@@ -226,6 +226,19 @@ capacity and performs an independent read-only filesystem check. Btrfs
 formatting is unavailable in the current stock recovery payload. Existing
 userdata UUID retention is checked when the probe exposes its UUID.
 
+For a disposable Fedora migration rehearsal, pass `--fedora-bundle DIRECTORY`
+to `partition job-plan`. Build the bundle from the complete original Fedora
+userdata extent with the Fedora Builder's
+`stage-dedicated-fedora-root.sh --bundle` mode. The private bundle contains
+`receipt.json` and `linux.ext4`. The reviewed layout keeps the original userdata
+start, recreates separate F2FS userdata, and allocates an ext4 `linux` extent
+the exact size of the staged image. The receipt binds the original extent and
+its ext4 UUID to the staged Fedora image. The plan binds those inputs to the
+reviewed GPT and the selected image identity. The recovery job journals and
+checks the Fedora image before writing the target. After the application
+manifest is durable, resume and rollback use only the journal. This mode uses
+the existing regular-image executor and applies to disposable images.
+
 The application journal seals disjoint byte ranges and before/after hashes.
 Payloads are applied before backup GPT and then primary GPT. Each chunk has a
 durable intent record, synchronized data and exact readback. Final verification
