@@ -111,8 +111,8 @@ public:
     }
     int fd() const { return target_ ? target_->descriptor.get() : file_.get(); }
     bool storage() const { return target_!=nullptr; }
-    void destination(const fs::path& path,const Value& plan) const {
-        if(plan["source_kind"]!="live-block")return;
+    std::optional<dev_t> destination(const fs::path& path,const Value& plan) const {
+        if(plan["source_kind"]!="live-block")return std::nullopt;
         const auto absolute=fs::absolute(path).lexically_normal(); Root parent(absolute.parent_path());
         std::vector<dev_t> devices{parent.stat(".").st_dev};
         if(parent.exists(absolute.filename().string()))devices.push_back(parent.stat(absolute.filename().string()).st_dev);
@@ -122,6 +122,7 @@ public:
             const auto number=std::to_string(major(device))+":"+std::to_string(minor(device));
             for(const auto& source:usage["related_device_numbers"])require(source!=number,"unsafe-destination","Backup destination is on the source or a related mapper");
         }
+        return devices.back();
     }
     void check(const Value& plan) const {
         if(!target_)file_unchanged(context_,plan,file_.get());
@@ -138,8 +139,12 @@ void write_all(int fd, std::string_view bytes) {
         require(count>0,"io-error","Backup stream write failed"); bytes.remove_prefix(static_cast<std::size_t>(count));
     }
 }
+enum class ChunkOutput { Stream, SparseFile };
 // A chunk may be 64 MiB; the working buffer remains 64 KiB.
-std::string transfer(int fd, std::uint64_t offset, std::uint64_t bytes, int output, Digest* full=nullptr) {
+// Only new regular chunk files can use SparseFile.
+std::string transfer(int fd, std::uint64_t offset, std::uint64_t bytes, int output, Digest* full=nullptr,
+                     ChunkOutput mode=ChunkOutput::Stream) {
+    const auto logical_bytes=bytes;
     Digest digest; std::array<char,65536> buffer{};
     while(bytes>0) {
         const auto amount=static_cast<std::size_t>(std::min(bytes,static_cast<std::uint64_t>(buffer.size())));
@@ -147,9 +152,15 @@ std::string transfer(int fd, std::uint64_t offset, std::uint64_t bytes, int outp
         if(count<0 && errno==EINTR)continue;
         require(count>0,"truncated-source","Backup source ended before the planned boundary");
         const std::string_view data(buffer.data(),static_cast<std::size_t>(count)); digest.add(data); if(full)full->add(data);
-        if(output>=0)write_all(output,data);
+        if(output>=0) {
+            if(mode==ChunkOutput::SparseFile && std::all_of(data.begin(),data.end(),[](char value){return value=='\0';}))
+                require(::lseek(output,count,SEEK_CUR)>=0,"io-error","Cannot seek over a zero range in the backup chunk");
+            else write_all(output,data);
+        }
         bytes-=static_cast<std::uint64_t>(count); offset+=static_cast<std::uint64_t>(count);
     }
+    if(mode==ChunkOutput::SparseFile)
+        require(::ftruncate(output,static_cast<off_t>(logical_bytes))==0,"io-error","Cannot set the full backup chunk size");
     return digest.finish();
 }
 std::string chunk_name(std::uint64_t index) {
@@ -265,8 +276,10 @@ Value backup_storage_plan(const Root& system,const StorageTarget& target,const s
 }
 Value backup_capture(const Root& root, const Value& plan, const fs::path& directory, bool resume) {
     ManagedOperation operation(operation_binding("backup.capture",plan,directory,operation_targets(plan["source_identity"])));
-    StreamSource source(root,plan); source.destination(directory,plan);
-    auto store=private_directory(directory,!resume); auto lock=lock_store(store);
+    StreamSource source(root,plan); const auto admitted_device=source.destination(directory,plan);
+    auto store=private_directory(directory,!resume);
+    if(admitted_device)require(store.stat(".").st_dev==*admitted_device,"unsafe-destination","Backup destination filesystem changed before opening the store");
+    auto lock=lock_store(store);
     if(resume)require(json(store_plan(store))==json(plan),"invalid-backup","Resume manifest differs from the original backup");
     else store.save_record("plan.json",plan);
     auto progress=verify_store(store,plan); progress["state"]="TRANSFERRING"; store.save_record("progress.json",progress,true);
@@ -277,7 +290,8 @@ Value backup_capture(const Root& root, const Value& plan, const fs::path& direct
             const auto temporary=".incomplete-"+operation_id(),destination=chunk_name(index);
             auto output=store.open(temporary,O_RDWR|O_CREAT|O_EXCL,0600);
             try {
-                require(transfer(source.fd(),chunk["offset"].asUInt64(),chunk["bytes"].asUInt64(),output.get())==chunk["sha256"].asString(),
+                require(transfer(source.fd(),chunk["offset"].asUInt64(),chunk["bytes"].asUInt64(),
+                    output.get(),nullptr,ChunkOutput::SparseFile)==chunk["sha256"].asString(),
                     "stale-source","Source chunk differs from planned SHA-256");
                 require(::fsync(output.get())==0,"io-error","Cannot sync backup chunk");
                 require(sha256(output.get())==chunk["sha256"].asString(),"backup-corrupt","Chunk readback failed");

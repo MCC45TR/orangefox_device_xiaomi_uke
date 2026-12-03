@@ -36,10 +36,11 @@ full SHA-256, and a sealed plan digest. The existing receiver checks native
 manifests, transfer status, byte counts, every chunk and the full stored digest.
 The top-level manifest records each verified source size and digest. A failed
 partition leaves the whole set `PARTIAL`; no success is inferred from the menu.
-The host receiver can store all-zero blocks as filesystem holes. The transfer
-and manifests still describe the full expanded bytes. Space savings depend on
-the source bytes and destination filesystem, so budget for the full raw size
-unless the actual savings are known.
+The host receiver and native `backup capture` can store all-zero ranges as
+filesystem holes, including zero ranges at the end of a chunk. Both preserve
+the full logical byte count and digest. Space savings depend on the source
+bytes and destination filesystem, so budget for the full raw size unless the
+actual savings are known.
 
 For capture and resume, pass `--reserve-free-bytes BYTES` to preserve the
 chosen host working space. Before each chunk transfer the receiver checks

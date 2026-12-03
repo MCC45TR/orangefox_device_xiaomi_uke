@@ -10,6 +10,7 @@ source_root="$work/root quote ' dollar "'$(touch NEVER)'
 mkdir -p "$source_root" "$work/mock-bin"
 dd if=/dev/zero of="$source_root/large-file" bs=65536 count=35 status=none
 printf 'last chunk\n' >> "$source_root/large-file"
+dd if=/dev/zero bs=65536 count=2 status=none >> "$source_root/large-file"
 "$binary" backup plan large-file --root "$source_root" --profile fixture --chunk-size 1048576 --output "$work/plan" > "$work/plan-result"
 jq -e '.data.source_identity.bytes>1048576 and (.data.chunks|length)==3 and .data.firmware_identity_validated==false' "$work/plan-result" >/dev/null
 "$binary" backup export "$work/plan" --root "$source_root" --chunk 0 > "$work/chunk"
@@ -19,10 +20,12 @@ if "$binary" backup export "$work/plan" --root "$source_root" --chunk 9 > "$work
 [[ ! -s $work/binary-error ]]
 jq -e '.error.code=="invalid-chunk"' "$work/json-error" >/dev/null
 "$binary" backup capture "$work/plan" --root "$source_root" --journal "$work/native-store" | jq -e '.data.state=="COMPLETE" and .data.verified==true' >/dev/null
+[[ $(stat -c '%s %b' "$work/native-store/chunk-00000.bin") == '1048576 0' ]]
 unlink "$work/native-store/chunk-00001.bin"
 unlink "$work/native-store/chunk-00002.bin"
 "$binary" backup verify "$work/native-store" | jq -e '.data.state=="PARTIAL" and .data.next_chunk==1' >/dev/null
 "$binary" backup resume "$work/native-store" --root "$source_root" | jq -e '.data.state=="COMPLETE"' >/dev/null
+cat "$work/native-store"/chunk-*.bin | cmp "$source_root/large-file" -
 bash "$component/scripts/receive-backup.sh" --manifest "$work/plan" --output "$work/local-receiver" \
     --source-root "$source_root" --source-plan "$work/plan" --source-cli "$binary" --host-cli "$host_cli" --local > "$work/local-result"
 jq -e '.data.verified==true and .data.state=="COMPLETE"' "$work/local-result" >/dev/null
