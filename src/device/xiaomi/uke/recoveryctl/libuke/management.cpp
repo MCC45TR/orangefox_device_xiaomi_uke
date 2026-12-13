@@ -219,8 +219,14 @@ Value management_dispatch(std::vector<std::string> args) {
             throw Error("live-repartition-unavailable","Live repartitioning and encrypted userdata are unaccepted; inspect partition capabilities for exact blockers");
         }
         positional(options,3); Root system(options.get("--system-root","/"));
-        if(operation=="job-plan") { options.allow({"--system-root","--image","--object","--sector-size","--profile","--output"}); auto selected=target(options,system);
-            const auto plan=partition_job_plan(system,selected,json_file(words[2]),options.need("--profile")); save_json(options.need("--output"),plan); return plan; }
+        if(operation=="job-plan") {
+            options.allow({"--system-root","--image","--sector-size","--profile","--output","--fedora-bundle"});
+            const auto bundle=options.get("--fedora-bundle");
+            require(!options.has("--fedora-bundle") || !bundle.empty(),"invalid-options","The Fedora bundle directory cannot be empty");
+            auto selected=target(options,system);
+            const auto plan=partition_job_plan(system,selected,json_file(words[2]),options.need("--profile"),bundle);
+            save_json(options.need("--output"),plan); return plan;
+        }
         if(operation=="job-execute") { options.allow({"--system-root","--image","--object","--sector-size","--journal","--confirm"}); auto selected=target(options,system,true);
             return partition_job_execute(system,selected,json_file(words[2]),options.need("--journal"),options.need("--confirm")); }
         options.allow({"--system-root","--image","--object","--sector-size","--confirm"}); const auto action=operation.substr(4);

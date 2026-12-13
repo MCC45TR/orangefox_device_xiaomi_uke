@@ -21,6 +21,7 @@
 #include "libuke/uke.h"
 #include "libuke/partition_names.hpp"
 #include "libuke/lifecycle_policy.hpp"
+#include "release.hpp"
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
@@ -159,6 +160,10 @@ int main(int argc, char* argv[]) {
         }
         if (argc < 2) return usage();
         const std::string_view command = argv[1];
+        if (command == "--version" && argc == 2) {
+            std::cout << "uke-recoveryctl " << ure::recoveryctl_version << '\n';
+            return 0;
+        }
         if ((command == "partition" && argc == 2) ||
             (command == "dualboot" && argc >= 3 && std::string_view(argv[2]) == "setup")) {
             return ure::dualboot_shell(std::vector<std::string>(argv + (command == "partition" ? 2 : 3), argv + argc), std::cin, std::cout);

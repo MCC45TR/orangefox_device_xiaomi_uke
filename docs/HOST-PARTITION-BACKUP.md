@@ -1,5 +1,13 @@
 # Private partition backups on the host
 
+The Fedora `uke-recoveryctl` RPM supplies the native CLI for an independent
+Fedora recovery root. Its build uses the pinned JsonCpp sources and exercises
+exact backup, resume and transport checks against regular files. The Fedora
+process uses `URE_OPERATION_COORDINATOR` for durable operation ownership.
+Set this to a private directory on verified external Linux storage before a
+recovery operation. Select the backup destination on independent storage and
+budget its capacity before capturing a live partition.
+
 `scripts/backup-important-partitions.sh` connects the existing native storage
 backup and host receiver. It discovers physical labels from the current Uke
 storage graph; each A/B slot is separate and physical Super is selected once.
@@ -36,6 +44,16 @@ full SHA-256, and a sealed plan digest. The existing receiver checks native
 manifests, transfer status, byte counts, every chunk and the full stored digest.
 The top-level manifest records each verified source size and digest. A failed
 partition leaves the whole set `PARTIAL`; no success is inferred from the menu.
+The host receiver and native `backup capture` can store all-zero ranges as
+filesystem holes, including zero ranges at the end of a chunk. Both preserve
+the full logical byte count and digest. Space savings depend on the source
+bytes and destination filesystem, so budget for the full raw size unless the
+actual savings are known.
+
+For capture and resume, pass `--reserve-free-bytes BYTES` to preserve the
+chosen host working space. Before each chunk transfer the receiver checks
+that the destination can hold the full next chunk above that reserve. A
+space pause leaves previously verified chunks available for resume.
 
 ```sh
 bash scripts/backup-important-partitions.sh --resume PRIVATE_DIR --adb-serial SERIAL

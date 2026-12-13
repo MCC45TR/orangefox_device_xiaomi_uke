@@ -133,6 +133,43 @@ std::vector<std::pair<std::uint64_t,std::uint64_t>> protected_ranges(const Value
     if(cursor<capacity)out.emplace_back(cursor,capacity-cursor);
     return out;
 }
+void check_fedora_binding(const Value& plan) {
+    const auto& stage=plan["fedora_stage"];
+    const auto& receipt=stage["receipt"];
+    const auto& layout=plan["gpt"]["layout"];
+    require(plan["target_identity"]["kind"]=="regular-image" && plan["gpt"]["operation"]=="gpt.layout" &&
+        layout["userdata_policy"]=="recreate" && layout["placement"]=="after_userdata" && layout["advanced_record_edits"].empty() &&
+        stage["directory"].isString() && fs::path(stage["directory"].asString()).is_absolute() &&
+        receipt.isObject() && receipt.size()==9 && receipt["schema"]==1 && receipt["format"]=="uke-dedicated-fedora-root" &&
+        number(receipt["source_bytes"],layout["pool"]["original_bytes"].asUInt64()) && hash_valid(receipt["source_sha256"].asString()) &&
+        receipt["source_sha256"]==plan["userdata_sha256"] && plan["userdata_signature"]["type"]=="ext4" &&
+        receipt["source_uuid"].isString() && receipt["source_uuid"].asString().size()==36 &&
+        receipt["source_uuid"]==plan["userdata_signature"]["uuid"] &&
+        receipt["image_uuid"].isString() && receipt["image_uuid"].asString().size()==36 &&
+        receipt["image_uuid"]!=receipt["source_uuid"] && hash_valid(receipt["image_sha256"].asString()) &&
+        hash_valid(receipt["fstab_sha256"].asString()),
+        "fedora-backup-mismatch","The Fedora receipt must identify the full reviewed original ext4 userdata backup");
+    bool linux_matches=false,userdata_matches=false;
+    for(const auto& row:layout["rows"]) {
+        if(row["role"]=="linux")linux_matches=row["enabled"]==true && row["filesystem"]=="ext4" && number(receipt["image_bytes"],row["bytes"].asUInt64());
+        if(row["role"]=="userdata")userdata_matches=row["enabled"]==true && row["filesystem"]=="f2fs";
+    }
+    require(linux_matches && userdata_matches,"fedora-layout-mismatch","The reviewed Linux extent must fit the Fedora image and userdata must be separate F2FS");
+}
+bool fedora_label(int fd,std::uint64_t offset=0) {
+    return storage_read(fd,offset+1024+120,16)==std::string("UKE_LINUX\0\0\0\0\0\0\0",16);
+}
+void check_fedora_image(int fd,const Value& receipt) {
+    const auto signature=filesystem_probe(fd);
+    require(signature["type"]=="ext4" && signature["uuid"]==receipt["image_uuid"] && fedora_label(fd) &&
+        sha256(fd)==receipt["image_sha256"].asString(),"fedora-image-mismatch","The Fedora seed filesystem identity or content differs from the receipt");
+}
+Value fedora_receipt(const Root& bundle) {
+    auto fd=private_file(bundle,"receipt.json");
+    const auto bytes=storage_bytes(fd.get());
+    require(bytes>0 && bytes<=4096,"invalid-fedora-receipt","The Fedora receipt must fit in 4096 bytes");
+    return parse_json(storage_read(fd.get(),0,static_cast<std::size_t>(bytes)));
+}
 void check_plan(const Value& plan) {
     require(plan["schema"]==1 && plan["operation"]=="partition.apply-layout" && identifier(plan["operation_id"].asString()) && identifier(plan["firmware_profile"].asString()) &&
         hash_valid(plan["plan_sha256"].asString()) && seal(plan,"plan_sha256")==plan["plan_sha256"].asString() && hash_valid(plan["userdata_sha256"].asString()) &&
@@ -173,6 +210,7 @@ void check_plan(const Value& plan) {
     const auto untouched=protected_ranges(plan); require(plan["protected"].isArray() && plan["protected"].size()==untouched.size(),"invalid-partition-plan","Protected-range coverage is incomplete");
     for(std::size_t i=0;i<untouched.size();++i) { const auto& row=plan["protected"][static_cast<Json::ArrayIndex>(i)]; require(number(row["offset"],untouched[i].first) &&
         number(row["bytes"],untouched[i].second) && hash_valid(row["sha256"].asString()),"invalid-partition-plan","Protected-range geometry or digest is invalid"); }
+    if(plan.isMember("fedora_stage"))check_fedora_binding(plan);
 }
 void protected_verify(const StorageTarget& target,const Value& plan) {
     for(const auto& range:plan["protected"])require(range_hash(target.descriptor.get(),range["offset"].asUInt64(),range["bytes"].asUInt64())==range["sha256"].asString(),
@@ -212,6 +250,23 @@ void prepare(const Root& system,StorageTarget& target,const Root& store,const fs
     sync(store.fd()); original_verify(target,plan); phase(store,state,"BEFORE_VERIFIED");
     for(const auto& row:plan["gpt"]["layout"]["rows"])if(row["enabled"]==true) {
         const auto role=row["role"].asString(),type=filesystem(row); const auto bytes=row["bytes"].asUInt64();
+        if(role=="linux" && plan.isMember("fedora_stage")) {
+            const auto& stage=plan["fedora_stage"]; const auto& receipt=stage["receipt"];
+            auto bundle=private_directory(stage["directory"].asString(),false);
+            require(fedora_receipt(bundle)==receipt,"fedora-receipt-changed","The Fedora receipt differs from the reviewed plan");
+            auto seed=private_file(bundle,"linux.ext4",bytes);
+            auto linux_stage=private_subdirectory(store,"stage-linux",true);
+            auto output=linux_stage.open("working.img",O_RDWR|O_CREAT|O_EXCL,0600);
+            copy(seed.get(),output.get(),0,bytes);
+            auto readonly=private_file(linux_stage,"working.img",bytes);
+            check_fedora_image(readonly.get(),receipt);
+            const auto check=filesystem_check(readonly.get());
+            require(check["successful"]==true,"filesystem-post-check-failed","The staged Fedora seed failed its read-only filesystem check");
+            sync(linux_stage.fd()); sync(store.fd());
+            Value checked; checked["signature"]=filesystem_probe(readonly.get()); checked["check"]=check;
+            checked["bytes"]=Json::UInt64(bytes); checked["sha256"]=receipt["image_sha256"]; store.save_record("checked-linux.json",checked);
+            continue;
+        }
         if(role=="userdata" && row["action"]=="UNCHANGED_GEOMETRY" && plan["gpt"]["layout"]["userdata_policy"]=="preserve")continue;
         const bool shrinking=role=="userdata" && plan["gpt"]["layout"]["userdata_policy"]=="preserve";
         const auto seed_name="seed-"+role+".img";
@@ -274,6 +329,7 @@ Review inspect(const StorageTarget& target,const Root& store,bool terminal_repla
     for(const auto& range:ranges(plan)) {
         auto old=private_file(store,range.before_file,range.before_file=="userdata-before.img" ? original_bytes : range.bytes);
         auto next=private_file(store,range.after_file,range.after_file=="userdata-before.img" ? original_bytes : range.bytes);
+        if(range.name=="linux" && plan.isMember("fedora_stage"))check_fedora_image(next.get(),plan["fedora_stage"]["receipt"]);
         for(std::uint64_t at=0;at<range.bytes;) {
             require(index<manifest["chunks"].size(),"invalid-partition-journal","Application manifest omits a write range"); const auto& chunk=manifest["chunks"][index];
             const auto bytes=std::min<std::uint64_t>(plan["chunk_bytes"].asUInt64(),range.bytes-at);
@@ -347,7 +403,7 @@ Value apply(StorageTarget& target,const Root& store,const fs::path& path,Review 
 }
 } // namespace
 
-static Value partition_job_from_metadata(const Root& system,const StorageTarget& target,Value metadata,const std::string& profile) {
+static Value partition_job_from_metadata(const Root& system,const StorageTarget& target,Value metadata,const std::string& profile,const fs::path& fedora_bundle={}) {
     require(target.identity["kind"]=="regular-image","live-repartition-unavailable",
         "Live repartitioning is unaccepted; review partition capabilities before firmware, encryption, ownership and durability admission");
     const auto& layout=metadata["layout"]; const auto& pool=layout["pool"];
@@ -387,11 +443,23 @@ static Value partition_job_from_metadata(const Root& system,const StorageTarget&
     plan["warnings"].append(plan["shared_esp_policy"].asString());
     plan["warnings"].append("This complete image job keeps the original userdata and GPT bytes in a private journal. Staging needs up to three userdata copies plus 64 MiB; keep that journal until acceptance.");
     plan["warnings"].append("Real tablet writes remain blocked. Recreated userdata has no verified Android FBE policy or boot compatibility; an image test is not tablet acceptance.");
+    if(!fedora_bundle.empty()) {
+        const auto directory=fs::absolute(fedora_bundle).lexically_normal();
+        auto bundle=private_directory(directory,false);
+        plan["fedora_stage"]["directory"]=directory.string();
+        plan["fedora_stage"]["receipt"]=fedora_receipt(bundle);
+        check_fedora_binding(plan);
+        require(fedora_label(target.descriptor.get(),pool["offset"].asUInt64()),
+            "fedora-backup-mismatch","The reviewed original userdata is missing the UKE_LINUX volume label");
+        const auto& receipt=plan["fedora_stage"]["receipt"];
+        auto image=private_file(bundle,"linux.ext4",receipt["image_bytes"].asUInt64());
+        check_fedora_image(image.get(),receipt);
+    }
     plan["plan_sha256"]=seal(plan,"plan_sha256"); check_plan(plan); storage_revalidate(target,&system); return plan;
 }
-Value partition_job_plan(const Root& system,const StorageTarget& target,const Value& request,const std::string& profile) {
+Value partition_job_plan(const Root& system,const StorageTarget& target,const Value& request,const std::string& profile,const fs::path& fedora_bundle) {
     require(target.identity["kind"]=="regular-image","live-repartition-unavailable","Live repartitioning remains unaccepted");
-    return partition_job_from_metadata(system,target,gpt_layout_plan(target,request,profile,&system),profile);
+    return partition_job_from_metadata(system,target,gpt_layout_plan(target,request,profile,&system),profile,fedora_bundle);
 }
 Value partition_job_multiboot_plan(const Root& system,const StorageTarget& target,const Value& request,const fs::path& original_backup,const std::string& profile) {
     require(target.identity["kind"]=="regular-image","live-repartition-unavailable","Live multiboot repartitioning remains unaccepted");

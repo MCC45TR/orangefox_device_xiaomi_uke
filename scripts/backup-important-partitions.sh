@@ -5,10 +5,10 @@ umask 077
 component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 mode=list serial= profile= destination= source_cli=/system/bin/uke-recoveryctl
 host_cli="$component/build/ure-host/uke-recoveryctl"
-partitions=()
+partitions=() reserve_args=()
 declare -A seen=()
 usage() {
-    echo 'Usage: backup-important-partitions.sh [--list|--capture|--resume DIR|--verify DIR] [--adb-serial SERIAL] [--profile PROFILE] [--partition LABEL ...] [--output NEW_DIR] [--host-cli CLI] [--source-cli CLI]' >&2
+    echo 'Usage: backup-important-partitions.sh [--list|--capture|--resume DIR|--verify DIR] [--adb-serial SERIAL] [--profile PROFILE] [--partition LABEL ...] [--output NEW_DIR] [--reserve-free-bytes BYTES] [--host-cli CLI] [--source-cli CLI]' >&2
 }
 while (($#)); do
     key=$1
@@ -23,6 +23,11 @@ while (($#)); do
         --profile) profile=${2:?}; shift 2 ;;
         --partition) [[ ${2:?} =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$ ]]; partitions+=("$2"); shift 2 ;;
         --output) destination=${2:?}; shift 2 ;;
+        --reserve-free-bytes)
+            [[ ${2:?} =~ ^(0|[1-9][0-9]{0,17})$ ]]
+            reserve_args=(--reserve-free-bytes "$2")
+            shift 2
+            ;;
         --host-cli) host_cli=${2:?}; shift 2 ;;
         --source-cli) source_cli=${2:?}; shift 2 ;;
         --help) usage; exit 0 ;;
@@ -30,6 +35,7 @@ while (($#)); do
     esac
 done
 [[ $source_cli == /* && ${#source_cli} -le 512 && $source_cli != *$'\n'* ]]
+[[ ${#reserve_args[@]} == 0 || $mode == capture || $mode == resume ]]
 if [[ $mode == list || $mode == capture ]]; then
     [[ ! ${seen[--output]+present} || $mode == capture ]]
 else
@@ -133,6 +139,7 @@ while IFS=$'\t' read -r label object bytes source_plan; do
     if [[ $mode != verify ]]; then
         if ! timeout --foreground 12h bash "$component/scripts/receive-backup.sh" --manifest "$plan" --output "$store" \
             --source-plan "$source_plan" --source-cli "$source_cli" --host-cli "$host_cli" --adb-serial "$serial" \
+            "${reserve_args[@]}" \
             > "$work/verification.json"; then
             echo "Capture incomplete for $label; verified chunks are retained for same-boot resume." >&2
             failed=1; continue

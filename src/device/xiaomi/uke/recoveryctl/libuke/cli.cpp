@@ -72,7 +72,7 @@ static Value usage() {
         "dualboot preflight PLAN --object ID (read-only current Uke prerequisites)",
         "dualboot device-inspect JOURNAL | dualboot device-restore-gpt JOURNAL --confirm SHA256 --data-policy PHRASE [--host-journal stdio] (userdata remains erased)",
         "partition capabilities (regular-image workflows, runtime tools and live admission blockers)",
-        "partition job-plan REQUEST --image IMAGE --profile PROFILE --output PLAN (device plans unavailable)",
+        "partition job-plan REQUEST --image IMAGE --profile PROFILE --output PLAN [--fedora-bundle DIRECTORY] (device plans unavailable)",
         "partition job-execute PLAN --image IMAGE --journal NEW_DIR --confirm SHA256 (prepare filesystems, then userdata/GPT; live writes blocked)",
         "stock image-inspect IMAGE (verify raw or Android sparse logical content; no writes)",
         "stock job-plan REQUEST --output PLAN (all six image LUNs, declared model/SKU and pinned stock OS payloads)",

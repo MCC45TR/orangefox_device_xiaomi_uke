@@ -6,7 +6,7 @@ component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 host_cli="$component/build/ure-host/uke-recoveryctl"
 transport=local
 source_cli=uke-recoveryctl
-source_root= source_system_root= source_plan= ssh_target= manifest= destination= adb_serial=
+source_root= source_system_root= source_plan= ssh_target= manifest= destination= adb_serial= reserve_bytes=
 while (($#)); do
     case $1 in
         --host-cli) host_cli=${2:?}; shift 2 ;;
@@ -16,15 +16,17 @@ while (($#)); do
         --source-plan) source_plan=${2:?}; shift 2 ;;
         --manifest) manifest=${2:?}; shift 2 ;;
         --output) destination=${2:?}; shift 2 ;;
+        --reserve-free-bytes) reserve_bytes=${2:?}; shift 2 ;;
         --local) transport=local; shift ;;
         --adb) transport=adb; shift ;;
         --adb-serial) transport=adb; adb_serial=${2:?}; shift 2 ;;
         --ssh) transport=ssh; ssh_target=${2:?}; shift 2 ;;
-        *) echo 'Usage: receive-backup.sh --manifest PLAN --output DIR --source-plan PLAN [--source-root ROOT for file plans] [--source-system-root ROOT for storage plans] [--local|--adb|--ssh HOST] [--host-cli CLI] [--source-cli CLI]' >&2; exit 2 ;;
+        *) echo 'Usage: receive-backup.sh --manifest PLAN --output DIR --source-plan PLAN [--source-root ROOT for file plans] [--source-system-root ROOT for storage plans] [--local|--adb|--ssh HOST] [--reserve-free-bytes BYTES] [--host-cli CLI] [--source-cli CLI]' >&2; exit 2 ;;
     esac
 done
 [[ -n $manifest && -n $destination && -n $source_plan && -x $host_cli && -f $manifest && ! -L $manifest ]]
 [[ $source_plan == /* && $source_cli != -* ]]
+[[ -z $reserve_bytes || $reserve_bytes =~ ^(0|[1-9][0-9]{0,17})$ ]]
 source_kind=$(jq -er '.source_kind' "$manifest")
 if [[ $transport == adb && -n $adb_serial ]]; then
     [[ $adb_serial != -* ]]
@@ -74,15 +76,36 @@ receive_chunk() {
 }
 count=$(jq -er '.chunks | length' "$manifest")
 start=$(jq -er '.data.next_chunk' "$preflight")
+if [[ -n $reserve_bytes ]]; then
+    allocation_unit=$(stat -f -c %S -- "$destination")
+    [[ $allocation_unit =~ ^[1-9][0-9]{0,8}$ ]]
+fi
 for ((index=start;index<count;index++)); do
+    expected_bytes=$(jq -er --argjson index "$index" '.chunks[$index].bytes' "$manifest")
+    if [[ -n $reserve_bytes ]]; then
+        available=$(LC_ALL=C df -B1 --output=avail -- "$destination" | awk 'NR==2 && NF==1 { print $1 }')
+        [[ $available =~ ^(0|[1-9][0-9]{0,17})$ && $expected_bytes =~ ^[1-9][0-9]{0,17}$ ]]
+        needed=$(((expected_bytes + allocation_unit - 1) / allocation_unit * allocation_unit))
+        if ((available < reserve_bytes || available - reserve_bytes < needed)); then
+            printf 'Backup paused before chunk %d. The destination needs %s free bytes for the next chunk and %s bytes in reserve.\n' \
+                "$index" "$needed" "$reserve_bytes" >&2
+            exit 1
+        fi
+    fi
     printf -v name 'chunk-%05d.bin' "$index"
     temporary=$(mktemp "$destination/.incomplete-host-XXXXXXXX")
-    if ! receive_chunk "$index" > "$temporary"; then
+    if ! receive_chunk "$index" | (
+        if ! dd iflag=fullblock bs=64K conv=sparse status=none of="$temporary"; then
+            # Let the native exporter finish and release its source lease even
+            # if the host cannot store the rest of this chunk.
+            cat >/dev/null
+            exit 1
+        fi
+    ); then
         echo "Transfer interrupted at chunk $index; incomplete file retained for inspection." >&2
         exit 1
     fi
     expected=$(jq -er --argjson index "$index" '.chunks[$index].sha256' "$manifest")
-    expected_bytes=$(jq -er --argjson index "$index" '.chunks[$index].bytes' "$manifest")
     actual=$(sha256sum -- "$temporary"); actual=${actual%% *}
     [[ $actual == "$expected" && $(stat -c %s -- "$temporary") == "$expected_bytes" ]] || {
         echo "Chunk $index failed verification; incomplete file retained." >&2; exit 1;

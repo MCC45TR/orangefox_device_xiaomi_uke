@@ -216,7 +216,8 @@ Value recovery_install_execute(const Root& system, StorageTarget& target, const 
                               const Value& plan, const fs::path& journal, const std::string& confirmation);
 Value recovery_install_recover(const Root& system, StorageTarget& target, const StorageTarget& fallback,
                               const fs::path& journal, const std::string& action, const std::string& confirmation = {});
-Value partition_job_plan(const Root& system, const StorageTarget& target, const Value& request, const std::string& profile);
+Value partition_job_plan(const Root& system, const StorageTarget& target, const Value& request, const std::string& profile,
+    const fs::path& fedora_bundle = {});
 Value partition_job_multiboot_plan(const Root& system, const StorageTarget& target, const Value& request,
                                   const fs::path& original_backup, const std::string& profile);
 Value partition_job_execute(const Root& system, StorageTarget& target, const Value& plan,

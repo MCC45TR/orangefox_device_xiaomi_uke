@@ -13,8 +13,9 @@ expect_error() {
 }
 for sector in 512 4096; do
     image="$work/image $sector ' literal "'$(touch NEVER_STORAGE)'
-    dd if=/dev/zero of="$image" bs=65536 count=5 status=none
+    truncate -s "$((4 * 65536 + 4096))" "$image"
     printf 'Synthetic storage source\n' | dd of="$image" conv=notrunc status=none
+    printf 'Nonzero bytes in an otherwise zero block\n' | dd of="$image" bs=4096 seek=33 conv=notrunc status=none
     before=$(sha256sum "$image" | cut -d' ' -f1)
     "$binary" backup storage-plan --image "$image" --sector-size "$sector" --profile fixture --chunk-size 65536 --output "$work/plan-$sector" > "$work/result"
     jq -e --argjson sector "$sector" '.data.schema==2 and .data.source_kind=="storage-image" and .data.source_identity.logical_sector_bytes==$sector and (.data.chunks|length)==5 and .data.atomic_snapshot==false and .data.restore_authorized==false and .data.physical_test_record==false' "$work/result" >/dev/null
@@ -26,6 +27,15 @@ for sector in 512 4096; do
     bash "$component/scripts/receive-backup.sh" --manifest "$work/plan-$sector" --output "$work/receiver-$sector" \
         --source-plan "$work/plan-$sector" --source-cli "$binary" --host-cli "$host_cli" --local > "$work/received"
     jq -e '.data.verified==true and .data.restore_authorized==false' "$work/received" >/dev/null
+    cmp -- "$work/plan-$sector" "$work/receiver-$sector/plan.json"
+    cat -- "$work/receiver-$sector"/chunk-*.bin | cmp - "$image"
+    zero_chunk="$work/receiver-$sector/chunk-00001.bin"
+    zero_tail="$work/receiver-$sector/chunk-00004.bin"
+    [[ $(stat -c %s -- "$zero_chunk") == 65536 && $(stat -c %s -- "$zero_tail") == 4096 ]]
+    truncate -s 65536 "$work/sparse-probe"
+    if [[ $(stat -c %b -- "$work/sparse-probe") == 0 ]]; then
+        [[ $(stat -c %b -- "$zero_chunk") == 0 && $(stat -c %b -- "$zero_tail") == 0 ]]
+    fi
     expect_error invalid-options backup capture "$work/plan-$sector" --root "$work" --journal "$work/wrong-context"
     [[ ! -e $work/wrong-context ]]
     expect_error invalid-options backup storage-plan --image "$image" --object fake --profile fixture --output "$work/rejected"
@@ -50,4 +60,4 @@ if "$binary" backup export "$work/plan-4096" --chunk 0 --root "$work" > "$work/b
 [[ ! -s $work/binary-error ]]
 jq -e '.error.code=="invalid-options"' "$work/json-error" >/dev/null
 [[ ! -e NEVER_STORAGE ]]
-printf 'Storage-image backup: 512/4096 geometry, sealed identity, chunk/full hashes, capture/resume/export/receiver, inode replacement, offline verification, context and unit refusal passed; synthetic files only.\n'
+printf 'Storage-image backup: 512/4096 geometry, sealed identity, exact sparse receiver with short zero tail, capture/resume/export, inode replacement, offline verification, context and unit refusal passed; synthetic files only.\n'

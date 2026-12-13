@@ -338,13 +338,42 @@ std::vector<StorageRange> gpt_regions(int fd, std::uint32_t sector) {
 static void store_le(std::vector<unsigned char>& data, std::size_t offset, std::uint64_t value, unsigned count) {
     for(unsigned i=0;i<count;++i)data[offset+i]=static_cast<unsigned char>((value>>(8*i))&255);
 }
+static bool oem_backup_slot_drift(int fd, std::uint32_t sector, std::uint64_t sectors, const Header& primary) {
+    auto backup = read_header(fd, sectors - 1, sector, sectors);
+    const auto reserved = std::max<std::uint64_t>(16384, primary.entries.size());
+    if (backup.data["header_crc_valid"] != true || backup.data["entries_crc_valid"] != false ||
+        backup.data["disk_guid"] != primary.data["disk_guid"] ||
+        backup.first != primary.first || backup.last != primary.last ||
+        backup.count != primary.count || backup.entry_size != primary.entry_size ||
+        backup.data["table_lba"].asUInt64() != sectors - 1 - (reserved + sector - 1) / sector ||
+        backup.entries == primary.entries) return false;
+
+    // Qualcomm's active-slot flag is GPT attribute bit 50. Only slot
+    // records may differ, and their complete remaining bytes must agree.
+    constexpr std::size_t active_byte = 54;
+    constexpr int active_bit = 1 << 2;
+    for (std::size_t offset = 0; offset < primary.entries.size(); offset += primary.entry_size) {
+        auto& old = backup.entries[offset + active_byte];
+        const auto current = primary.entries[offset + active_byte];
+        if (old == current) continue;
+        const auto name = partition_name(primary.entries.data() + offset);
+        if ((old ^ current) != active_bit || !name.second ||
+            (!name.first.ends_with("_a") && !name.first.ends_with("_b"))) return false;
+        old = current;
+    }
+    return backup.entries == primary.entries;
+}
 std::vector<StorageRange> gpt_repair_regions(int fd, std::uint32_t sector) {
     const auto info=gpt_inspect(fd,sector);
-    require(info["protective_mbr_valid"]==true,"ambiguous-gpt","Repair requires a valid protective-only MBR");
     const bool primary=info["primary"]["valid"].asBool(),backup=info["backup"]["valid"].asBool();
     require(primary!=backup,"ambiguous-gpt","Repair requires exactly one valid GPT copy; two conflicting copies need manual inspection");
     const auto sectors=info["bytes"].asUInt64()/sector; const bool repair_primary=!primary;
     const auto good=read_header(fd,primary ? 1 : sectors-1,sector,sectors);
+    require(info["protective_mbr_valid"]==true ||
+        (primary && info["protective_mbr_oem_saturated_candidate"]==true &&
+         info["backup"]["header_crc_valid"]==true && info["backup"]["entries_crc_valid"]==false &&
+         oem_backup_slot_drift(fd,sector,sectors,good)),
+        "ambiguous-gpt","Repair requires a valid protective-only MBR");
     auto header=read_at(fd,(primary ? 1 : sectors-1)*sector,sector);
     const auto reserved=std::max<std::uint64_t>(16384,good.entries.size()); const auto count=(reserved+sector-1)/sector;
     const std::uint64_t table=repair_primary ? 2 : sectors-1-count;
